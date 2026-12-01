@@ -4,8 +4,11 @@ import {
   slug, pathParams, resourceOf, groupRoutes, resolveAuth,
   renderRequest, renderEnvironment, renderBrunoJson, renderFolder,
   renderCollectionBru, buildCollection, writeCollection, parseArgs,
+  normPath, checkDrift, readRequests,
 } from "./generate-bruno.js";
-import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { loadLang, TOO_LARGE_BYTES } from "./lint-bru.js";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -282,4 +285,266 @@ test("CLI runs when invoked through a symlinked directory", async () => {
   ], { encoding: "utf8" });
   assert.match(stdout, /wrote \d+ file\(s\)/);
   assert.ok(existsSync(join(out, "bruno.json")));
+});
+
+// ---------- drift check ----------
+
+test("normPath strips a leading {{var}} or scheme://host and the query string", () => {
+  assert.equal(normPath("{{baseUrl}}/users/:id/?expand=1"), "/users/:id");
+  assert.equal(normPath("https://api.example.com/users"), "/users");
+  assert.equal(normPath("/search?type=user"), "/search");
+});
+
+test("checkDrift reports unparsed, param-name, method, missing and extra drift", () => {
+  const rows = checkDrift(
+    [
+      { method: "GET", path: "/users" },
+      { method: "GET", path: "/notes/:noteId" },
+      { method: "POST", path: "/orders" },
+      { method: "DELETE", path: "/sessions" },
+    ],
+    [
+      { method: "get", url: "{{baseUrl}}/users?page=1", file: "users/list.bru" },
+      { method: "get", url: "{{baseUrl}}/notes/:noteSlug", file: "notes/get.bru" },
+      { method: "put", url: "{{baseUrl}}/orders", file: "orders/create.bru" },
+      { method: "get", url: "{{baseUrl}}/legacy", file: "legacy/old.bru" },
+      { unparsed: true, file: "broken.bru" },
+    ],
+  );
+  assert.deepEqual(rows, [
+    ["unparsed", "-", "-", "-", "-", "broken.bru"],
+    ["params", "GET", "/notes/:noteId", "GET", "/notes/:noteSlug", "notes/get.bru"],
+    ["method", "POST", "/orders", "PUT", "/orders", "orders/create.bru"],
+    ["missing", "DELETE", "/sessions", "-", "-", "-"],
+    ["extra", "-", "-", "GET", "/legacy", "legacy/old.bru"],
+  ]);
+});
+
+// 2.1.0 fix 2: a {{var}} path segment is a style issue (lint's inline-var-param),
+// not drift — it matches a manifest :param position with no row.
+test("checkDrift: a {{var}} path segment matches a manifest :param, no row (fix 2)", () => {
+  const rows = checkDrift(
+    [{ method: "GET", path: "/devices/:id/status" }],
+    [{ method: "get", url: "{{baseUrl}}/devices/{{deviceId}}/status", file: "devices/status.bru" }],
+  );
+  assert.deepEqual(rows, []);
+});
+
+// 2.1.0 fix 3: a literal test value also matches a manifest :param position,
+// with no false `extra` + `missing` pair.
+test("checkDrift: a literal path segment matches a manifest :param, no row (fix 3)", () => {
+  const rows = checkDrift(
+    [{ method: "GET", path: "/check-code/:subscriptionCode" }],
+    [{ method: "get", url: "{{baseUrl}}/check-code/code1", file: "check-code/get.bru" }],
+  );
+  assert.deepEqual(rows, []);
+});
+
+// 2.1.0: an exact route (/users/me) wins over a wildcard route (/users/:id)
+// with the same prefix — each request matches only its own route.
+test("checkDrift: an exact route wins over a wildcard route with the same prefix", () => {
+  const rows = checkDrift(
+    [
+      { method: "GET", path: "/users/me" },
+      { method: "GET", path: "/users/:id" },
+    ],
+    [
+      { method: "get", url: "{{baseUrl}}/users/me", file: "users/me.bru" },
+      { method: "get", url: "{{baseUrl}}/users/123", file: "users/get.bru" },
+    ],
+  );
+  assert.deepEqual(rows, []);
+});
+
+// 2.1.0: several requests with different literal values (a success and a
+// failure case, common in e2e suites) can all match one wildcard route.
+test("checkDrift: several requests with different literal param values all match one route", () => {
+  const rows = checkDrift(
+    [{ method: "GET", path: "/check-code/:subscriptionCode" }],
+    [
+      { method: "get", url: "{{baseUrl}}/check-code/code1", file: "check-code/success.bru" },
+      { method: "get", url: "{{baseUrl}}/check-code/code2", file: "check-code/failure.bru" },
+    ],
+  );
+  assert.deepEqual(rows, []);
+});
+
+// 2.1.0 fix round 1: a route matched exactly by one request must stay
+// available for another request to wildcard-match — the route isn't
+// "consumed" by the first match.
+test("checkDrift: a literal request is not orphaned when the same route also has an exact request", () => {
+  const rows = checkDrift(
+    [{ method: "GET", path: "/users/:id" }],
+    [
+      { method: "get", url: "{{b}}/users/:id", file: "a.bru" },
+      { method: "get", url: "{{b}}/users/42", file: "b.bru" },
+    ],
+  );
+  assert.deepEqual(rows, []);
+});
+
+// Same orphaning bug, via the "params" (named-shape) pass instead of an exact
+// match: the :uid/:id name mismatch still gets its params row, but /users/42
+// must not become a false extra.
+test("checkDrift: a literal request is not orphaned when the same route also has a :name-mismatch request", () => {
+  const rows = checkDrift(
+    [{ method: "GET", path: "/users/:id" }],
+    [
+      { method: "get", url: "{{b}}/users/:uid", file: "a.bru" },
+      { method: "get", url: "{{b}}/users/42", file: "b.bru" },
+    ],
+  );
+  assert.deepEqual(rows, [["params", "GET", "/users/:id", "GET", "/users/:uid", "a.bru"]]);
+});
+
+// 2.1.0 fix round 2, issue 1: a duplicate manifest route must not overwrite
+// another's index in the keyed-pass Map — a single matching request covers
+// every route sharing its key, not just the last one built into the Map.
+test("checkDrift: a single request covers every duplicate manifest route sharing its key", () => {
+  const rows = checkDrift(
+    [{ method: "GET", path: "/a/:x" }, { method: "GET", path: "/a/:x" }],
+    [{ method: "get", url: "{{b}}/a/:x", file: "r.bru" }],
+  );
+  assert.deepEqual(rows, []);
+  const viaWildcard = checkDrift(
+    [{ method: "GET", path: "/a/:x" }, { method: "GET", path: "/a/:x" }],
+    [{ method: "get", url: "{{b}}/a/1", file: "r.bru" }],
+  );
+  assert.deepEqual(viaWildcard, []);
+});
+
+// 2.1.0 fix round 2, issue 2: the method pass must prefer a route whose path
+// matches the request exactly over one that only matches it by wildcard —
+// plain findIndex in manifest order could otherwise pick an unrelated
+// wildcard route ahead of the one real match that differs only by method.
+test("checkDrift: the method pass prefers an exact-path route over a wildcard route", () => {
+  const rows = checkDrift(
+    [{ method: "GET", path: "/users/:id" }, { method: "POST", path: "/users/me" }],
+    [{ method: "put", url: "{{b}}/users/me", file: "r.bru" }],
+  );
+  assert.deepEqual(rows, [
+    ["method", "POST", "/users/me", "PUT", "/users/me", "r.bru"],
+    ["missing", "GET", "/users/:id", "-", "-", "-"],
+  ]);
+});
+
+// 2.3.0 fix 11: --check must name every offending file, not just one per
+// route key. Review round 1, Minor 7: this was already true in 2.2.0 — these
+// are regression tests, not a reproduction of a real bug — and the file
+// order here is already what listBruFiles (readRequests' source) guarantees
+// (localeCompare), since checkDrift itself has no reason to re-sort it.
+test("checkDrift: two extra requests on the same unknown route both get their own row", () => {
+  const rows = checkDrift(
+    [],
+    [
+      { method: "get", url: "{{b}}/legacy", file: "legacy/first.bru" },
+      { method: "get", url: "{{b}}/legacy", file: "legacy/second.bru" },
+    ],
+  );
+  assert.deepEqual(rows, [
+    ["extra", "-", "-", "GET", "/legacy", "legacy/first.bru"],
+    ["extra", "-", "-", "GET", "/legacy", "legacy/second.bru"],
+  ]);
+});
+
+test("checkDrift: two files with params drift against one manifest route both get their own row", () => {
+  const rows = checkDrift(
+    [{ method: "GET", path: "/users/:id" }],
+    [
+      { method: "get", url: "{{b}}/users/:uid", file: "users/a.bru" },
+      { method: "get", url: "{{b}}/users/:vid", file: "users/c.bru" },
+    ],
+  );
+  assert.deepEqual(rows, [
+    ["params", "GET", "/users/:id", "GET", "/users/:uid", "users/a.bru"],
+    ["params", "GET", "/users/:id", "GET", "/users/:vid", "users/c.bru"],
+  ]);
+});
+
+// 2.0.1 fix round, bug 1: the shared parse path (lint-bru.js's parseFile) skips
+// bru's own parser above the size cap, so a huge .bru file fails safe as
+// `unparsed` here too, the same way a file the parser rejects outright does.
+test("readRequests reports a too-large file as unparsed, the same shared parse path lint-bru.js uses", () => {
+  const parser = loadLang();
+  if (!parser) throw new Error("this test needs bru: npm install -g @usebruno/cli@4.3.0");
+  const dir = mkdtempSync(join(tmpdir(), "bruno-toolarge-"));
+  writeFileSync(join(dir, "bruno.json"), '{"version":"1","name":"big","type":"collection"}\n');
+  writeFileSync(join(dir, "big.bru"), `meta {\n  name: Big\n  type: http\n  seq: 1\n}\n\nget {\n  url: {{baseUrl}}/big\n  body: none\n  auth: none\n}\n\ndocs {\n  ${"x".repeat(TOO_LARGE_BYTES)}\n}\n`);
+  assert.deepEqual(readRequests(dir, parser.lang), [{ unparsed: true, file: "big.bru" }]);
+});
+
+test("parseArgs reads --check", () => {
+  assert.equal(parseArgs(["--check"]).check, true);
+  assert.equal(parseArgs([]).check, false);
+});
+
+test("parseArgs reads --no-missing", () => {
+  assert.equal(parseArgs(["--check", "--no-missing"]).noMissing, true);
+  assert.equal(parseArgs([]).noMissing, false);
+});
+
+test("--check prints no drift for a fresh collection, then TSV rows and exit 1 on drift", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const manifest = join(here, "..", "references", "sample-manifest.json");
+  const out = mkdtempSync(join(tmpdir(), "bruno-check-"));
+  const gen = (extra) => spawnSync(process.execPath, [join(here, "generate-bruno.js"), "--manifest", manifest, "--out", out, ...extra], { encoding: "utf8" });
+  gen([]);
+  const clean = gen(["--check"]);
+  assert.equal(clean.status, 0);
+  assert.match(clean.stdout, /^no drift: 3 route\(s\), 3 request\(s\)$/m);
+  rmSync(join(out, "users", "get-user.bru"));
+  writeFileSync(join(out, "users", "avatar.bru"), renderRequest({ method: "GET", path: "/users/:userId/avatar", name: "Avatar" }, 9, {}));
+  const drift = gen(["--check"]);
+  assert.equal(drift.status, 1);
+  assert.match(drift.stdout, /^kind\tmethod\tmanifest-path\tcollection-method\tcollection-path\tfile$/m);
+  assert.match(drift.stdout, /^missing\tGET\t\/users\/:id\t-\t-\t-$/m);
+  assert.match(drift.stdout, /^extra\t-\t-\tGET\t\/users\/:userId\/avatar\tusers\/avatar\.bru$/m);
+});
+
+// 2.1.0 fix 4: --no-missing is for a partial suite — a `missing` route (one the
+// suite never meant to cover) is dropped, so it alone can't fail the check.
+test("--check --no-missing: only missing rows exits 0 and prints the partial-success line", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const manifest = join(here, "..", "references", "sample-manifest.json");
+  const out = mkdtempSync(join(tmpdir(), "bruno-nomissing-"));
+  const gen = (extra) => spawnSync(process.execPath, [join(here, "generate-bruno.js"), "--manifest", manifest, "--out", out, ...extra], { encoding: "utf8" });
+  gen([]);
+  rmSync(join(out, "users", "get-user.bru"));
+  const r = gen(["--check", "--no-missing"]);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /^no drift: 3 route\(s\), 2 request\(s\) \(missing not checked\)$/m);
+});
+
+// --no-missing drops `missing` rows only — any other kind still fails the check.
+test("--check --no-missing: an extra row still exits 1, with missing rows left out of the TSV", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const manifest = join(here, "..", "references", "sample-manifest.json");
+  const out = mkdtempSync(join(tmpdir(), "bruno-nomissing2-"));
+  const gen = (extra) => spawnSync(process.execPath, [join(here, "generate-bruno.js"), "--manifest", manifest, "--out", out, ...extra], { encoding: "utf8" });
+  gen([]);
+  rmSync(join(out, "users", "get-user.bru"));
+  writeFileSync(join(out, "users", "avatar.bru"), renderRequest({ method: "GET", path: "/users/:userId/avatar", name: "Avatar" }, 9, {}));
+  const r = gen(["--check", "--no-missing"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^extra\t-\t-\tGET\t\/users\/:userId\/avatar\tusers\/avatar\.bru$/m);
+  assert.doesNotMatch(r.stdout, /missing/);
+});
+
+test("final fix round: --check with a missing or invalid manifest fails closed: exit 2, nothing on stdout, one line on stderr", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const out = mkdtempSync(join(tmpdir(), "bruno-badmanifest-"));
+  const gen = (manifest) => spawnSync(process.execPath, [join(here, "generate-bruno.js"), "--manifest", manifest, "--out", out, "--check"], { encoding: "utf8" });
+
+  const missing = join(out, "missing.json");
+  const r1 = gen(missing);
+  assert.equal(r1.status, 2);
+  assert.equal(r1.stdout, "");
+  assert.equal(r1.stderr, `generate-bruno: cannot read manifest ${missing}\n`);
+
+  const bad = join(out, "bad.json");
+  writeFileSync(bad, "{not json");
+  const r2 = gen(bad);
+  assert.equal(r2.status, 2);
+  assert.equal(r2.stdout, "");
+  assert.equal(r2.stderr, "generate-bruno: invalid manifest JSON\n");
 });

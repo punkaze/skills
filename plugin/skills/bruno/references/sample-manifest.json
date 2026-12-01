@@ -4,11 +4,11 @@
   "auth": { "type": "bearer" },
   "ignore": ["node_modules", ".git"],
   "environments": [
-    { "name": "dev", "baseUrl": "http://localhost:3000", "secretVars": ["authToken"] }
+    { "name": "dev", "baseUrl": "http://localhost:3000", "secretVars": ["authToken", "userPassword"] }
   ],
   "routes": [
     { "method": "POST", "path": "/auth/login", "name": "Login",
-      "body": { "email": "user@example.com", "password": "secret" },
+      "body": { "email": "{{userEmail}}", "password": "{{userPassword}}" },
       "auth": false, "script": "token-capture", "tests": ["status-2xx"],
       "docs": "Authenticate and capture the token." },
     { "method": "GET", "path": "/users", "name": "List Users",

@@ -39,8 +39,9 @@ body:multipart-form {
 - `@file(path)` sends the file as a real `multipart/form-data` part.
 - A relative path resolves from the **collection root** (the folder with
   `bruno.json`), not from the `.bru` file's folder.
-- **Never leave `@file()` empty**: the request fails with
-  `EISDIR: illegal operation on a directory, read`.
+- **Never leave `@file()` empty**: `bru run` sends an empty multipart body
+  (0 bytes, no file parts) and the run still passes. The mistake is silent —
+  point `@file()` at a committed fixture instead.
 - **Commit a small fixture** (for example `fixtures/avatar.png`, a few bytes) so
   the request runs for everyone, CI included.
 

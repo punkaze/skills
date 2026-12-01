@@ -10,11 +10,10 @@ collection you trust, and only when the safe sandbox can't do the job.
 Its scripts run on your machine, so treat a cloned or downloaded collection
 like any other code:
 
-- **bru 3.x has a known sandbox leak with no 3.x fix** (GHSA-jr7q-m2fh-w96v,
-  fixed in bru 4.2.1). A script in the safe sandbox can `require()` a symlink
-  inside the collection that points at a private file (`~/.ssh/id_rsa`,
-  `.env`) and post its contents anywhere. For collections from outside your
-  team, run them on bru 4.2.1 or later instead.
+- Use bru 4.2.1 or later. Before it, a script in the safe sandbox could
+  `require()` a symlink inside the collection that points at a private file
+  (`~/.ssh/id_rsa`, `.env`) and post its contents anywhere
+  (GHSA-jr7q-m2fh-w96v).
 - Look for symlinks before the first run: `find . -type l`. A collection has
   no reason to ship one.
 - Read every `script:*` and `tests` block, plus `collection.bru` and each
@@ -46,7 +45,7 @@ application/json` turns this on even for `body:text`, so plain
 `req.getBody()` hands back a parsed object instead of the bytes that go over
 the wire, and `CryptoJS.HmacSHA256()` of that object won't match the
 signature the receiver computes from the raw request. Pass `{ raw: true }` to
-get the literal string instead — verified for `body:text` and `body:json`.
+get the literal string instead, for `body:text` and `body:json` alike.
 
 `{ raw: true }` still isn't the sent bytes if the body contains `{{vars}}`:
 Bruno interpolates variables into the request *after* the pre-request script

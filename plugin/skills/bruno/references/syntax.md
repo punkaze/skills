@@ -2,6 +2,8 @@
 
 The core rules (the `url:` line is what gets sent, `params:query`,
 `params:path`, `auth: inherit`) are in SKILL.md. This file has the full shapes.
+The Bruno app keeps `params:query` in step with the `url:` line when you edit
+either (unverified); a file edited outside the app is never synced.
 
 ## A request file
 
@@ -82,8 +84,7 @@ auth:bearer {
 ## Response examples (native `example { }` block)
 
 Bruno's `.bru` format has a native, GUI-recognized block for saved example
-responses — distinct from free-text `docs { }` prose. Verified against the
-actual `@usebruno/lang` v2 parser (`bruToJsonV2`), not just written from memory:
+responses — distinct from free-text `docs { }` prose:
 
 ```bru
 example {
@@ -128,8 +129,9 @@ string (`'''…'''`) holding the literal JSON text.
 Each nested section of `example.request` is `name: { … }`: a colon, then a
 block. Bodies too: `body:text: { … }`, not `body:text: '''…'''`. A wrong form
 doesn't fail the file — the request still loads and runs, the example comes
-back empty (no name, no response), and the only signal is an
-`Error parsing example content` line on stderr.
+back empty (no name, no response), and `bru run`'s only signal is an
+`Error parsing example content` line on stderr. `scripts/lint-bru.js`
+reports it as rule `example`.
 
 ```bru
 example {
