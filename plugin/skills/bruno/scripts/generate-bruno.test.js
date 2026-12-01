@@ -242,6 +242,21 @@ test("writeCollection --force overwrites", () => {
   assert.notEqual(readFileSync(join(out, "bruno.json"), "utf8"), "STALE");
 });
 
+test("writeCollection refuses paths outside --out and writes nothing", () => {
+  const out = mkdtempSync(join(tmpdir(), "bruno-test-"));
+  for (const m of [
+    { environments: [{ name: "../../evil", vars: {} }], routes: [] },
+    { routes: [{ name: "a", method: "GET", path: "/a", folder: "../escape" }] },
+    { routes: [{ name: "a", method: "GET", path: "/a", folder: ".." }] },
+  ]) {
+    const files = buildCollection({ name: "x", ...m });
+    assert.throws(() => writeCollection(files, out, {}), /outside --out/);
+  }
+  assert.equal(existsSync(join(out, "bruno.json")), false);
+  const nested = buildCollection({ name: "x", routes: [{ name: "a", method: "GET", path: "/a", folder: "admin/users" }] });
+  assert.ok(writeCollection(nested, out, {}).written.includes("admin/users/a.bru"));
+});
+
 test("parseArgs reads flags", () => {
   const a = parseArgs(["--manifest", "m.json", "--out", "o", "--force"]);
   assert.equal(a.manifest, "m.json");

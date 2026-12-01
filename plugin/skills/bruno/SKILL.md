@@ -3,7 +3,7 @@ name: bruno
 description: "Bruno, the Git-friendly API client, and its CLI (bru). Use when authoring or editing .bru requests/collections, generating a collection from an OpenAPI spec or a codebase's routes, writing Bruno tests or scripts, managing environments and secrets, or running collections with `bru run` (local or CI)."
 metadata:
   author: piyawat
-  version: "1.3.0"
+  version: "1.3.1"
   tags: ["api-client", "bruno", "bru", "http", "testing", "ci"]
 ---
 
@@ -108,7 +108,7 @@ spaces: `--env "dev (local)"`.
 - `references/syntax.md` — any `.bru` edit: full syntax, `collection.bru`, `example { }`.
 - `references/chaining.md` — requests that feed each other: order, `bru.setVar`, unset vars.
 - `references/secrets.md` — environments, `vars:secret`, `.env`, gitignore, leaks.
-- `references/sandbox.md` — `require()` in scripts, HMAC signing, `--sandbox developer`.
+- `references/sandbox.md` — `require()` in scripts, HMAC signing, `--sandbox developer`, untrusted collections.
 - `references/multipart.md` — file uploads and form bodies.
 - `references/capture.md` — filling `example { }`: captured vs. code-derived, preflight.
 - `references/websocket.md` — `type: ws` requests, Socket.IO servers.
