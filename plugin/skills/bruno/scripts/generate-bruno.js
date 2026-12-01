@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, mkdirSync, writeFileSync, existsSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ---------- pure helpers ----------
@@ -205,6 +205,15 @@ export function buildCollection(manifest) {
 // ---------- side effects ----------
 
 export function writeCollection(files, outDir, { force = false, dryRun = false } = {}) {
+  // An environment name or route folder from the manifest ("../x") must not
+  // write outside outDir. Checked for every file before any is written.
+  const root = resolve(outDir);
+  for (const rel of Object.keys(files)) {
+    const back = relative(root, resolve(root, rel));
+    if (!back || back === ".." || back.startsWith(`..${sep}`) || isAbsolute(back)) {
+      throw new Error(`generate-bruno: refusing to write outside --out: ${rel}`);
+    }
+  }
   const written = [];
   const skipped = [];
   for (const [rel, content] of Object.entries(files)) {
@@ -242,7 +251,14 @@ function main(argv) {
   }
   const manifest = JSON.parse(readFileSync(args.manifest, "utf8"));
   const files = buildCollection(manifest);
-  const { written, skipped } = writeCollection(files, args.out, { force: args.force, dryRun: args.dryRun });
+  let written, skipped;
+  try {
+    ({ written, skipped } = writeCollection(files, args.out, { force: args.force, dryRun: args.dryRun }));
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 2;
+    return;
+  }
   console.log(`${args.dryRun ? "[dry-run] " : ""}wrote ${written.length} file(s) to ${args.out}`);
   if (skipped.length) {
     console.log(`skipped ${skipped.length} existing file(s) (use --force to overwrite)`);
