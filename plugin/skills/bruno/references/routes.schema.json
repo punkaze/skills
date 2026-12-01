@@ -9,6 +9,7 @@
     "ignore": { "type": "array", "items": { "type": "string" } },
     "auth": {
       "type": "object",
+      "description": "Collection auth, written to collection.bru. Routes whose auth is true or 'inherit' reuse it.",
       "properties": { "type": { "enum": ["none", "bearer", "basic"] } }
     },
     "environments": {
@@ -20,26 +21,27 @@
           "name": { "type": "string" },
           "baseUrl": { "type": "string" },
           "vars": { "type": "object" },
-          "secretVars": { "type": "array", "items": { "type": "string" } }
+          "secretVars": { "type": "array", "items": { "type": "string" }, "description": "Names written to vars:secret; their values never reach the file." }
         }
       }
     },
     "routes": {
       "type": "array",
+      "description": "Each route becomes a request in the folder named by 'folder' or by the path's first segment. Each folder.bru gets meta { seq } in the order its first route appears, so list the login route first. generate-bruno.js --check compares this list with a collection.",
       "items": {
         "type": "object",
         "required": ["method", "path", "name"],
         "properties": {
           "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] },
-          "path": { "type": "string", "description": "Use :param for path params, e.g. /users/:id" },
+          "path": { "type": "string", "description": "Use :param for path params, e.g. /users/:id; each also gets a params:path entry." },
           "name": { "type": "string" },
           "folder": { "type": "string" },
-          "tags": { "type": "array", "items": { "type": "string" } },
-          "query": { "type": "object" },
+          "tags": { "type": "array", "items": { "type": "string" }, "description": "Written in the multi-line form that --tags and --exclude-tags read." },
+          "query": { "type": "object", "description": "Written onto the url: line, which is what bru run sends, and mirrored in params:query." },
           "headers": { "type": "object" },
           "body": { "type": "object" },
-          "auth": { "description": "true=inherit, false=none, or 'bearer'|'basic'|'inherit'|'none'" },
-          "script": { "enum": ["token-capture"] },
+          "auth": { "description": "true=inherit, false=none, or 'bearer'|'basic'|'inherit'|'none'. Omitted: inherit when the manifest has collection auth, else none." },
+          "script": { "enum": ["token-capture"], "description": "token-capture stores res.body.token in the runtime variable authToken with bru.setVar, which is never written to disk." },
           "tests": { "type": "array", "items": { "enum": ["status-200", "status-201", "status-2xx"] } },
           "docs": { "type": "string" }
         }

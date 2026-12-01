@@ -38,7 +38,7 @@ body:ws {
 Each `body:ws { }` block is one message. This file parses with the CLI's own
 parser; how the Bruno app sends the messages (order, timing) is **unverified**.
 
-## `bru run` and WebSocket (bru 3.5.3)
+## `bru run` and WebSocket
 
 `bru run` does not open WebSocket connections: a `type: ws` request goes
 through its HTTP client, fails with `Unsupported protocol ws:`, and fails the

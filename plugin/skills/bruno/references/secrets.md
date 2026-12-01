@@ -25,6 +25,25 @@ literal in a plain `vars { }` entry or a `.bru` file, enabled or disabled
 - a **`vars:secret [ ]`** name, whose value never touches the file, or
 - a gitignored **`.env`** file at the collection root.
 
+A script never stores one with `bru.setEnvVar` or `bru.setCollectionVar`:
+`bru run` writes those values to disk (`references/chaining.md`). Use
+`bru.setVar`. `scripts/lint-bru.js` flags credential-shaped names holding
+literal values, JWT-shaped strings and those calls.
+
+A negative test (wrong password, malformed token) can hold a deliberate fake
+literal on purpose: name it in that request file's `docs { }` as `lint-allow
+secret-literal: <name>[, <name>…]` (the same form for `jwt`) — **request
+files only**; the same line in `collection.bru` or `folder.bru` is parsed
+(never silent) but ignored, with a warning naming it. It suppresses only
+that name's finding, only in that file, and **never one inside `example { }`
+or `docs { }` itself** — a captured response still needs the scrubber
+(`references/capture.md`), never an allow line, so a real token pasted into
+an example is always reported in full. Every suppressed finding still
+prints, as a non-failing `info` line naming the rule and field, never the
+value, so a suppression is never silent either; a name that never matches a
+finding warns `unused-lint-allow`. A real credential still never goes behind
+an allow line either way: it belongs in `vars:secret` or `.env`.
+
 ## Loading secrets for CLI runs
 
 Reference the secret from the environment file and keep the value in the
@@ -49,6 +68,12 @@ API_KEY=replace-me
 Requests keep using `{{apiKey}}`. Never type a secret literal on the command
 line (`--env-var apiKey=…` lands in shell history); pass a `vars:secret` value
 only from a variable that is already set: `--env-var signingKey="$SIGNING_KEY"`.
+
+`--secrets-env-file` is not a `.env` loader: it takes the connection settings
+of an external secret manager (`BRUNO_*` keys exported from the Bruno app).
+Given a plain `KEY=value` file it prints `No recognised BRUNO_* secrets
+provider keys found`, and the values never reach `{{process.env.NAME}}`.
+External secret managers are outside this skill.
 
 ### When the values already live in the app's env file
 
